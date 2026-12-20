@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f7fb">
+    <title>值班台 · 智能值班管理</title>
+    <link rel="stylesheet" href="./styles.css">
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <a class="brand" href="#" aria-label="值班台首页">
+          <span class="brand-mark">值</span>
+          <span><strong>值班台</strong><small>ON-CALL CONSOLE</small></span>
+        </a>
+        <div class="side-label">工作台</div>
+        <nav class="navigation" aria-label="主导航">
+          <button class="nav-item active" data-page="overview"><span class="nav-icon">⌂</span>总览</button>
+          <button class="nav-item" data-page="schedule"><span class="nav-icon">▦</span>值班排期</button>
+          <button class="nav-item" data-page="members"><span class="nav-icon">♙</span>人员管理</button>
+          <button class="nav-item" data-page="requests"><span class="nav-icon">↔</span>请假与换班</button>
+          <button class="nav-item" data-page="analytics"><span class="nav-icon">▥</span>统计分析</button>
+        </nav>
+        <div class="sidebar-bottom">
+          <div class="privacy-note"><span class="privacy-dot"></span><span><b>本机数据</b><small>仅保存在当前浏览器</small></span></div>
+          <div class="user-card"><div class="avatar">管</div><span><b>管理员</b><small>排班管理模式</small></span><span class="user-menu">•••</span></div>
+        </div>
+      </aside>
+
+      <main class="main-content">
+        <header class="topbar">
+          <div>
+            <div class="eyebrow">值班管理系统 <span>/</span> <span id="breadcrumb">总览</span></div>
+            <h1 id="page-title">值班总览</h1>
+          </div>
+          <div class="topbar-actions"><span class="today-label" id="today-label"></span><button class="icon-button" id="notification-button" title="消息提醒" aria-label="消息提醒">♧<i id="notification-dot"></i></button></div>
+        </header>
+        <section class="page active" id="page-overview">
+          <div class="welcome-row">
+            <div><h2>把排班变简单。</h2><p>规则清晰、轮班公平，让每一次值守都安排妥当。</p></div>
+            <button class="button button-primary" data-go="schedule"><span>✦</span> 开始自动排班</button>
+          </div>
+          <div class="metric-grid">
+            <article class="metric-card"><div class="metric-top"><span class="metric-icon blue">▦</span><span class="metric-period">本月</span></div><strong id="metric-shifts">0</strong><span>值班人次</span></article>
+            <article class="metric-card"><div class="metric-top"><span class="metric-icon violet">♙</span><span class="metric-period">当前</span></div><strong id="metric-members">0</strong><span>在岗成员</span></article>
+            <article class="metric-card"><div class="metric-top"><span class="metric-icon orange">◷</span><span class="metric-period">待处理</span></div><strong id="metric-requests">0</strong><span>请假 / 换班申请</span></article>
+            <article class="metric-card"><div class="metric-top"><span class="metric-icon green">↗</span><span class="metric-period">公平指数</span></div><strong id="metric-fairness">—</strong><span>当前排班负载差</span></article>
+          </div>
+          <div class="content-grid">
+            <section class="panel schedule-panel">
+              <div class="panel-heading"><div><h3>近期值班</h3><p>接下来安排的值班岗位</p></div><button class="text-button" data-go="schedule">查看排期 <span>→</span></button></div>
+              <div id="upcoming-schedule"></div>
+            </section>
+            <section class="panel quick-panel">
+              <div class="panel-heading"><div><h3>快捷操作</h3><p>常用管理入口</p></div></div>
+              <button class="quick-link" data-go="members"><span class="quick-icon lilac">♙</span><span><b>添加成员</b><small>维护岗位、性别和编制信息</small></span><i>→</i></button>
+              <button class="quick-link" data-go="schedule"><span class="quick-icon mint">✦</span><span><b>补齐排班</b><small>按日期和规则智能补排</small></span><i>→</i></button>
+              <button class="quick-link" data-go="requests"><span class="quick-icon peach">↔</span><span><b>处理申请</b><small>审批请假或换班请求</small></span><i>→</i></button>
+              <button class="quick-link" id="export-quick"><span class="quick-icon sky">⇩</span><span><b>导出值班表</b><small>生成 Excel 排班与统计</small></span><i>→</i></button>
+            </section>
+          </div>
+          <section class="panel notice-panel">
+            <div class="notice-symbol">i</div><div><b>排班提示</b><p id="overview-notice">先导入或添加成员，再生成排班。中高层人员承担带班领导，一般职务人员承担普通值班。</p></div>
+            <button class="text-button" data-go="members">管理成员 →</button>
+          </section>
+        </section>
+
+        <section class="page" id="page-schedule">
+          <div class="page-intro"><div><h2>值班排期</h2><p>自动补齐空岗，已有安排会保留；人员选择优先照顾累计班次较少的成员。</p></div><button class="button button-secondary" id="export-schedule">⇩ 导出 Excel</button></div>
+          <section class="panel generator-panel">
+            <div class="panel-heading"><div><h3>自动排班</h3><p>选择日期范围，系统将按岗位限制补齐缺失安排</p></div><span class="rule-chip">公平轮换 · 不重复占岗</span></div>
+            <form id="generate-form" class="generator-form">
+              <label>开始日期<input type="date" id="schedule-start" required></label>
+              <label>结束日期<input type="date" id="schedule-end" required></label>
+              <button class="button button-primary" type="submit">✦ 自动补排</button>
+            </form>
+            <div id="schedule-warnings" class="warning-list" hidden></div>
+          </section>
+          <div class="schedule-tools">
+            <div><h3>排班明细</h3><p id="schedule-count">按日期查看已安排岗位</p></div>
+            <div class="tool-actions"><button class="button button-secondary button-small" id="open-special">＋ 设置二级戒备</button><button class="button button-secondary button-small" id="open-manual">＋ 手动安排</button></div>
+          </div>
+          <div class="schedule-list" id="schedule-list"></div>
+        </section>
+
+        <section class="page" id="page-members">
+          <div class="page-intro"><div><h2>人员管理</h2><p>设置成员岗位、职务、编制和性别，系统会据此校验排班资格。</p></div><div class="tool-actions"><button class="button button-secondary" id="download-template">⇩ 下载导入模板</button><label class="button button-secondary file-button">⇧ 导入 Excel<input type="file" id="import-members" accept=".xlsx"></label><button class="button button-primary" id="open-member">＋ 添加成员</button></div></div>
+          <section class="panel member-summary"><div><strong id="member-count">0</strong><span>名成员</span></div><div><strong id="leader-count">0</strong><span>名带班领导</span></div><div><strong id="staff-count">0</strong><span>名一般值班人员</span></div><div class="member-search"><input type="search" id="member-search" placeholder="搜索姓名或部门"></div></section>
+          <section class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>成员</th><th>岗位资格</th><th>职务类型</th><th>性别</th><th>部门</th><th>累计班次</th><th>状态</th><th></th></tr></thead><tbody id="member-table"></tbody></table></div><div class="empty-state" id="member-empty" hidden><span>♙</span><b>还没有成员</b><p>添加成员资料，或导入 .xlsx 花名册开始排班。</p><button class="button button-primary" id="empty-add-member">＋ 添加第一位成员</button></div></section>
+        </section>
+
+        <section class="page" id="page-requests">
+          <div class="page-intro"><div><h2>请假与换班</h2><p>管理员在此登记成员申请并审批，通过后自动调整受影响的排班。</p></div></div>
+          <div class="request-actions"><button class="panel request-action" id="open-leave"><span class="request-icon leave-icon">↗</span><span><b>登记请假申请</b><small>审批通过后释放冲突班次，并可重新补排</small></span><i>＋</i></button><button class="panel request-action" id="open-swap"><span class="request-icon swap-icon">⇄</span><span><b>登记换班申请</b><small>审批通过后替换原排班成员</small></span><i>＋</i></button></div>
+          <section class="panel request-panel"><div class="panel-heading"><div><h3>申请记录</h3><p>待审批和已处理的申请</p></div><div class="filter-tabs"><button class="filter-tab active" data-request-filter="all">全部</button><button class="filter-tab" data-request-filter="pending">待审批</button><button class="filter-tab" data-request-filter="done">已处理</button></div></div><div id="request-list"></div></section>
+        </section>
+
+        <section class="page" id="page-analytics">
+          <div class="page-intro"><div><h2>统计分析</h2><p>按当前成员与排班数据统计工作量、夜班和轮班公平性。</p></div><button class="button button-secondary" id="export-analytics">⇩ 导出统计 Excel</button></div>
+          <div class="metric-grid analytics-metrics"><article class="metric-card"><div class="metric-top"><span class="metric-icon blue">▦</span><span class="metric-period">全部排期</span></div><strong id="analytics-total">0</strong><span>排班人次</span></article><article class="metric-card"><div class="metric-top"><span class="metric-icon violet">◷</span><span class="metric-period">夜间值守</span></div><strong id="analytics-night">0</strong><span>夜班人次</span></article><article class="metric-card"><div class="metric-top"><span class="metric-icon orange">↕</span><span class="metric-period">最高与最低</span></div><strong id="analytics-difference">0</strong><span>工作量差值</span></article><article class="metric-card"><div class="metric-top"><span class="metric-icon green">♙</span><span class="metric-period">已启用</span></div><strong id="analytics-active">0</strong><span>名排班成员</span></article></div>
+          <section class="panel analytics-panel"><div class="panel-heading"><div><h3>成员工作量排行</h3><p>累计安排次数由高到低</p></div><span class="rule-chip">公平排班参考</span></div><div id="workload-chart"></div></section>
+        </section>
+      </main>
+    </div>
+
+    <dialog id="member-dialog" class="app-dialog"><form id="member-form" method="dialog"><div class="dialog-heading"><div><span class="dialog-kicker">成员资料</span><h2 id="member-dialog-title">添加成员</h2></div><button class="dialog-close" type="button" data-close>×</button></div><input type="hidden" id="member-id"><div class="form-grid"><label>姓名<input id="member-name" required maxlength="60" placeholder="输入成员姓名"></label><label>部门<input id="member-department" maxlength="80" placeholder="例如：综合办公室"></label><label>职务 / 岗位<select id="member-role"><option value="leader">中高层职务 · 带班领导</option><option value="staff">一般职务 · 普通值班</option></select></label><label>编制类型<select id="member-employment"><option value="regular">在编工作人员</option><option value="specialist">专干</option></select></label><label>性别<select id="member-gender" required><option value="">请选择</option><option value="female">女</option><option value="male">男</option></select></label><label>状态<select id="member-active"><option value="true">启用</option><option value="false">停用</option></select></label></div><div class="dialog-actions"><button class="button button-secondary" type="button" data-close>取消</button><button class="button button-primary" type="submit">保存成员</button></div></form></dialog>
+
+    <dialog id="special-dialog" class="app-dialog"><form id="special-form" method="dialog"><div class="dialog-heading"><div><span class="dialog-kicker">特殊排班规则</span><h2>设置二级戒备</h2></div><button class="dialog-close" type="button" data-close>×</button></div><p class="dialog-description">该日期范围每天安排 1 名带班领导，并安排 2 名同性值班人员，其中 1 名在编、1 名专干。</p><div class="form-grid"><label>开始日期<input type="date" id="special-start" required></label><label>结束日期<input type="date" id="special-end" required></label><label class="full-span">时期说明<input id="special-label" maxlength="80" placeholder="例如：节假日二级戒备"></label></div><div id="special-periods" class="period-list"></div><div class="dialog-actions"><button class="button button-secondary" type="button" data-close>关闭</button><button class="button button-primary" type="submit">保存戒备时期</button></div></form></dialog>
+
+    <dialog id="manual-dialog" class="app-dialog"><form id="manual-form" method="dialog"><div class="dialog-heading"><div><span class="dialog-kicker">人工调整</span><h2>手动安排值班</h2></div><button class="dialog-close" type="button" data-close>×</button></div><div class="form-grid"><label>值班日期<input type="date" id="manual-date" required></label><label>岗位<select id="manual-role"><option value="leader">带班领导</option><option value="staff">普通值班人员</option></select></label><label class="full-span">值班成员<select id="manual-person" required></select></label><label class="checkbox-label"><input type="checkbox" id="manual-night" checked> 计入夜班统计</label></div><div class="dialog-actions"><button class="button button-secondary" type="button" data-close>取消</button><button class="button button-primary" type="submit">保存安排</button></div></form></dialog>
+
+    <dialog id="request-dialog" class="app-dialog"><form id="request-form" method="dialog"><div class="dialog-heading"><div><span class="dialog-kicker">申请登记</span><h2 id="request-dialog-title">登记请假申请</h2></div><button class="dialog-close" type="button" data-close>×</button></div><input type="hidden" id="request-type"><div class="form-grid"><label>申请成员<select id="request-person" required></select></label><label id="request-date-label">请假日期<input type="date" id="request-date" required></label><label class="full-span" id="swap-target-wrap" hidden>换班对象<select id="swap-target"></select></label><label class="full-span">申请说明<input id="request-note" maxlength="200" placeholder="可填写申请原因"></label></div><div class="dialog-actions"><button class="button button-secondary" type="button" data-close>取消</button><button class="button button-primary" type="submit">提交申请</button></div></form></dialog>
+
+    <div class="toast-region" id="toast-region" aria-live="polite"></div>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
