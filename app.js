@@ -4,6 +4,7 @@ import {
   ROLE_STAFF,
   validateAssignment,
 } from "./scheduler.js";
+import { parseHistoryRecords } from "./history.js";
 import { downloadWorkbook, readFirstWorksheet } from "./xlsx.js";
 
 const STORAGE_KEY = "duty-roster-v1";
@@ -36,19 +37,34 @@ function monthRange(date = new Date()) {
 }
 
 function initialState() {
-  return { people: [], assignments: [], specialPeriods: [], requests: [], notifications: [] };
+  return {
+    people: [], assignments: [], specialPeriods: [], holidays: [], requests: [], notifications: [],
+    settings: { leaderWeekMode: "natural", holidaySplitThreshold: 7 },
+  };
 }
 
 function loadState() {
   try {
     const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
     if (!stored || !Array.isArray(stored.people) || !Array.isArray(stored.assignments)) return initialState();
+    const savedSettings = stored.settings && typeof stored.settings === "object" ? stored.settings : {};
+    const savedThreshold = Number(savedSettings.holidaySplitThreshold);
     return {
       ...initialState(),
       ...stored,
       people: stored.people,
       assignments: stored.assignments,
       specialPeriods: Array.isArray(stored.specialPeriods) ? stored.specialPeriods : [],
+      holidays: Array.isArray(stored.holidays) ? stored.holidays : [],
+      settings: {
+        ...initialState().settings,
+        leaderWeekMode: ["natural", "rolling"].includes(savedSettings.leaderWeekMode)
+          ? savedSettings.leaderWeekMode : "natural",
+        leaderWeekAnchor: /^\d{4}-\d{2}-\d{2}$/.test(savedSettings.leaderWeekAnchor || "")
+          ? savedSettings.leaderWeekAnchor : "",
+        holidaySplitThreshold: Number.isInteger(savedThreshold) && savedThreshold >= 1 && savedThreshold <= 30
+          ? savedThreshold : 7,
+      },
       requests: Array.isArray(stored.requests) ? stored.requests : [],
       notifications: Array.isArray(stored.notifications) ? stored.notifications : [],
     };
@@ -163,7 +179,11 @@ function assignmentsOn(date) {
 
 function assignmentChip(assignment) {
   const person = personById(assignment.personId);
-  return `<span class="assignment-chip ${assignment.role}"><i class="person-dot ${assignment.role === ROLE_STAFF ? "staff" : ""}"></i><b>${roleName(assignment.role)}</b>${escapeHtml(person?.name || "成员已删除")}<button type="button" title="删除安排" data-delete-assignment="${escapeHtml(assignment.id)}">×</button></span>`;
+  const completed = assignment.completed === true;
+  const confirm = !completed && assignment.date <= localDate()
+    ? `<button type="button" class="confirm-duty" data-confirm-assignment="${escapeHtml(assignment.id)}">确认已值班</button>`
+    : `<small class="completion-status">${completed ? "已完成" : "待值班"}</small>`;
+  return `<span class="assignment-chip ${assignment.role}"><i class="person-dot ${assignment.role === ROLE_STAFF ? "staff" : ""}"></i><b>${roleName(assignment.role)}</b>${escapeHtml(person?.name || "成员已删除")}${confirm}<button type="button" title="删除安排" data-delete-assignment="${escapeHtml(assignment.id)}">×</button></span>`;
 }
 
 function renderOverview() {
@@ -224,6 +244,7 @@ function renderSchedule() {
   list.innerHTML = dates.map((date) => {
     const assignments = assignmentsOn(date);
     const isSpecial = isSpecialDate(date);
+    const isHoliday = state.holidays.some((period) => period.start <= date && date <= period.end);
     const expectedStaff = isSpecial ? 2 : 1;
     const leaderMissing = !assignments.some((item) => item.role === ROLE_LEADER);
     const staffMissing = Math.max(0, expectedStaff - assignments.filter((item) => item.role === ROLE_STAFF).length);
@@ -231,7 +252,8 @@ function renderSchedule() {
       ...(leaderMissing ? ["带班领导"] : []),
       ...Array.from({ length: staffMissing }, () => "普通值班"),
     ];
-    return `<article class="day-card"><div class="day-date"><span class="day-number">${date.slice(8)}</span><span><strong>${dateLabel(date, { month: "numeric", day: "numeric" })}</strong><small>${dateLabel(date, { weekday: "long" })}</small></span></div><div class="day-assignments">${assignments.map(assignmentChip).join("")}${missingLabels.map((label) => `<span class="empty-slot">待补：${label}</span>`).join("")}${isSpecial ? '<span class="special-tag">二级戒备</span>' : ""}</div><div class="day-actions"><button class="icon-mini" type="button" data-manual-date="${date}" title="手动添加">＋</button></div></article>`;
+    const dayKind = isHoliday ? "节假日" : [0, 6].includes(new Date(`${date}T12:00:00`).getDay()) ? "周末" : "工作日";
+    return `<article class="day-card"><div class="day-date"><span class="day-number">${date.slice(8)}</span><span><strong>${dateLabel(date, { month: "numeric", day: "numeric" })}</strong><small>${dateLabel(date, { weekday: "long" })} · ${dayKind}</small></span></div><div class="day-assignments">${assignments.map(assignmentChip).join("")}${missingLabels.map((label) => `<span class="empty-slot">待补：${label}</span>`).join("")}${isSpecial ? '<span class="special-tag">二级戒备</span>' : ""}</div><div class="day-actions"><button class="icon-mini" type="button" data-manual-date="${date}" title="手动添加">＋</button></div></article>`;
   }).join("");
 }
 
@@ -521,6 +543,47 @@ function renderSpecialPeriods() {
   ).join("") : '<div class="empty-inline">尚未设置特殊戒备时期</div>';
 }
 
+function renderHolidays() {
+  const list = $("#holiday-periods");
+  list.innerHTML = state.holidays.length ? state.holidays.map((period) =>
+    `<div class="period-item"><b>${escapeHtml(period.label || "节假日")}</b><span>${period.start} 至 ${period.end}</span><button type="button" title="删除节假日" data-remove-holiday="${escapeHtml(period.id)}">×</button></div>`
+  ).join("") : '<div class="empty-inline">尚未设置节假日</div>';
+}
+
+function autoConfirmPastDuties() {
+  const today = localDate();
+  let changed = false;
+  for (const assignment of state.assignments) {
+    if (assignment.date < today && assignment.completed !== true) {
+      assignment.completed = true;
+      assignment.completedAt = new Date().toISOString();
+      changed = true;
+    }
+  }
+  if (changed) {
+    persist();
+    if ($("#page-schedule").classList.contains("active")) renderSchedule();
+  }
+}
+
+function importHistory(text) {
+  const imported = parseHistoryRecords(text, state.people);
+  const existing = new Set(state.assignments.map(
+    (assignment) => `${assignment.date}:${assignment.personId}:${assignment.role}`,
+  ));
+  const additions = imported.filter((assignment) => {
+    const key = `${assignment.date}:${assignment.personId}:${assignment.role}`;
+    if (existing.has(key)) return false;
+    existing.add(key);
+    return true;
+  });
+  if (!additions.length) throw new Error("没有新增历史记录：所有记录都已存在。");
+  state.assignments.push(...additions);
+  persist();
+  renderAll();
+  showToast(`历史记录导入完成：新增 ${additions.length} 条${additions.length < imported.length ? `，跳过 ${imported.length - additions.length} 条重复记录` : ""}。`);
+}
+
 function bindEvents() {
   $$(".nav-item").forEach((button) => button.addEventListener("click", () => navigate(button.dataset.page)));
   document.addEventListener("click", (event) => {
@@ -535,6 +598,17 @@ function bindEvents() {
       persist();
       renderAll();
       if (assignment) showToast(`${assignment.date} 的${roleName(assignment.role)}安排已删除；可使用自动补排重新安排。`);
+    }
+    const confirmAssignment = event.target.closest("[data-confirm-assignment]");
+    if (confirmAssignment) {
+      const assignment = state.assignments.find((item) => item.id === confirmAssignment.dataset.confirmAssignment);
+      if (assignment && assignment.date <= localDate() && assignment.completed !== true) {
+        assignment.completed = true;
+        assignment.completedAt = new Date().toISOString();
+        persist();
+        renderAll();
+        showToast(`${assignment.date} 的${roleName(assignment.role)}已确认完成。`);
+      }
     }
     const manualDate = event.target.closest("[data-manual-date]");
     if (manualDate) openManual(manualDate.dataset.manualDate);
@@ -565,6 +639,15 @@ function bindEvents() {
       renderSchedule();
       renderOverview();
       showToast("二级戒备时期已删除，原排班未更改。");
+    }
+    const removeHoliday = event.target.closest("[data-remove-holiday]");
+    if (removeHoliday) {
+      state.holidays = state.holidays.filter((period) => period.id !== removeHoliday.dataset.removeHoliday);
+      persist();
+      renderHolidays();
+      renderSchedule();
+      renderOverview();
+      showToast("节假日规则已删除，原排班未更改。");
     }
   });
 
@@ -597,9 +680,17 @@ function bindEvents() {
         people: state.people,
         assignments: state.assignments,
         specialPeriods: state.specialPeriods,
+        holidays: state.holidays,
+        leaderWeekMode: state.settings.leaderWeekMode,
+        leaderWeekAnchor: state.settings.leaderWeekAnchor || $("#schedule-start").value,
+        holidaySplitThreshold: Number(state.settings.holidaySplitThreshold),
       });
+      if (state.settings.leaderWeekMode === "rolling" && !state.settings.leaderWeekAnchor) {
+        state.settings.leaderWeekAnchor = $("#schedule-start").value;
+      }
       const before = state.assignments.length;
       state.assignments = result.assignments;
+      autoConfirmPastDuties();
       persist();
       renderAll();
       $("#schedule-warnings").hidden = result.warnings.length === 0;
@@ -615,6 +706,53 @@ function bindEvents() {
   });
   $("#schedule-start").addEventListener("change", renderSchedule);
   $("#schedule-end").addEventListener("change", renderSchedule);
+  $("#leader-week-mode").value = state.settings.leaderWeekMode;
+  $("#holiday-split-threshold").value = state.settings.holidaySplitThreshold;
+  $("#leader-week-mode").addEventListener("change", () => {
+    state.settings.leaderWeekMode = $("#leader-week-mode").value;
+    persist();
+    showToast("带班领导轮换周期已保存。");
+  });
+  $("#holiday-split-threshold").addEventListener("change", () => {
+    const threshold = Number($("#holiday-split-threshold").value);
+    if (!Number.isInteger(threshold) || threshold < 1 || threshold > 30) {
+      showToast("节假日拆分阈值须为 1 至 30 天。", "error");
+      $("#holiday-split-threshold").value = state.settings.holidaySplitThreshold;
+      return;
+    }
+    state.settings.holidaySplitThreshold = threshold;
+    persist();
+    showToast("节假日带班领导拆分阈值已保存。");
+  });
+  $("#open-holidays").addEventListener("click", () => {
+    $("#holiday-form").reset();
+    $("#holiday-start").value = $("#schedule-start").value || localDate();
+    $("#holiday-end").value = $("#schedule-end").value || localDate();
+    renderHolidays();
+    openDialog("holiday-dialog");
+  });
+  $("#holiday-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const start = $("#holiday-start").value;
+    const end = $("#holiday-end").value;
+    if (start > end) {
+      showToast("节假日结束日期不能早于开始日期。", "error");
+      return;
+    }
+    if (state.holidays.some((period) => period.start <= end && start <= period.end)) {
+      showToast("节假日期间不能重叠，请先调整已有日期范围。", "error");
+      return;
+    }
+    state.holidays.push({
+      id: makeId(), start, end, label: $("#holiday-label").value.trim() || "节假日",
+    });
+    persist();
+    renderHolidays();
+    renderSchedule();
+    renderOverview();
+    closeDialog($("#holiday-dialog"));
+    showToast("节假日规则已保存，请运行自动补排。");
+  });
   $("#open-special").addEventListener("click", () => {
     $("#special-form").reset();
     $("#special-start").value = $("#schedule-start").value || localDate();
@@ -716,6 +854,17 @@ function bindEvents() {
       event.target.value = "";
     }
   });
+  $("#import-history").addEventListener("change", async (event) => {
+    const [file] = event.target.files || [];
+    if (!file) return;
+    try {
+      importHistory(await file.text());
+    } catch (error) {
+      showToast(error.message || "无法读取历史值班记录。", "error");
+    } finally {
+      event.target.value = "";
+    }
+  });
   $("#download-template").addEventListener("click", () => {
     downloadWorkbook([["成员导入模板", [
       ["姓名", "部门", "职务", "编制类型", "性别", "状态"],
@@ -764,7 +913,9 @@ function boot() {
   const [start, end] = monthRange();
   setScheduleDateRange(start, end);
   bindEvents();
+  autoConfirmPastDuties();
   renderAll();
+  window.setInterval(autoConfirmPastDuties, 60_000);
 }
 
 boot();

@@ -19,22 +19,38 @@ export function enumerateDates(start, end) {
   return dates;
 }
 
+function daysBetween(date, earlierDate) {
+  const [year, month, day] = date.split("-").map(Number);
+  const [earlierYear, earlierMonth, earlierDay] = earlierDate.split("-").map(Number);
+  return (Date.UTC(year, month - 1, day) - Date.UTC(earlierYear, earlierMonth - 1, earlierDay)) / 86400000;
+}
+
 function isEligible(person, role) {
   return person.active !== false && person.role === role;
 }
 
-function countsByPerson(people, assignments) {
+export function dateCategory(date, holidays = []) {
+  if (holidays.some((period) => period.start <= date && date <= period.end)) return "holiday";
+  const weekday = new Date(`${date}T12:00:00`).getDay();
+  return weekday === 0 || weekday === 6 ? "weekend" : "workday";
+}
+
+function countsByPerson(people, assignments, role, category, holidays) {
   const counts = Object.fromEntries(people.map((person) => [person.id, 0]));
   for (const assignment of assignments) {
+    if (assignment.role !== role || dateCategory(assignment.date, holidays) !== category) continue;
     counts[assignment.personId] = (counts[assignment.personId] || 0) + 1;
   }
   return counts;
 }
 
-function sortedCandidates(candidates, counts, lastAssigned) {
+function sortedCandidates(candidates, counts, lastAssigned, rotation = false) {
   return [...candidates].sort((a, b) =>
-    (counts[a.id] || 0) - (counts[b.id] || 0)
-    || (lastAssigned[a.id] || "").localeCompare(lastAssigned[b.id] || "")
+    (rotation
+      ? (lastAssigned[a.id] || "").localeCompare(lastAssigned[b.id] || "")
+        || (counts[a.id] || 0) - (counts[b.id] || 0)
+      : (counts[a.id] || 0) - (counts[b.id] || 0)
+        || (lastAssigned[a.id] || "").localeCompare(lastAssigned[b.id] || ""))
     || `${a.name}:${a.id}`.localeCompare(`${b.name}:${b.id}`)
   );
 }
@@ -49,10 +65,13 @@ function makeAssignment(date, person, role) {
   };
 }
 
-function assignOne(date, role, people, assignments, excludedIds) {
-  const counts = countsByPerson(people, assignments);
+function assignOne(date, role, people, assignments, excludedIds, category, holidays, rotation = false) {
+  const counts = countsByPerson(people, assignments, role, category, holidays);
   const lastAssigned = {};
   for (const assignment of assignments) {
+    if (assignment.date >= date
+      || assignment.role !== role
+      || dateCategory(assignment.date, holidays) !== category) continue;
     if (!lastAssigned[assignment.personId] || assignment.date > lastAssigned[assignment.personId]) {
       lastAssigned[assignment.personId] = assignment.date;
     }
@@ -61,13 +80,14 @@ function assignOne(date, role, people, assignments, excludedIds) {
     people.filter((person) => isEligible(person, role) && !excludedIds.has(person.id)),
     counts,
     lastAssigned,
+    rotation,
   );
   const person = candidates[0];
   if (!person) return null;
   return makeAssignment(date, person, role);
 }
 
-function assignSpecialPair(date, people, assignments, existingStaff, excludedIds) {
+function assignSpecialPair(date, people, assignments, existingStaff, excludedIds, category, holidays) {
   const regular = people.filter(
     (person) => isEligible(person, ROLE_STAFF)
       && person.employment === "regular"
@@ -78,7 +98,7 @@ function assignSpecialPair(date, people, assignments, existingStaff, excludedIds
       && person.employment === "specialist"
       && !excludedIds.has(person.id),
   );
-  const counts = countsByPerson(people, assignments);
+  const counts = countsByPerson(people, assignments, ROLE_STAFF, category, holidays);
   let candidates = [];
   if (existingStaff.length === 0) {
     for (const employed of regular) {
@@ -122,22 +142,82 @@ export function generateSchedule({
   people,
   assignments,
   specialPeriods = [],
+  holidays = [],
+  leaderWeekMode = "natural",
+  leaderWeekAnchor = start,
+  holidaySplitThreshold = 7,
 }) {
   if (!start || !end || start > end) {
     throw new Error("Please choose a valid date range.");
   }
+  if (!["natural", "rolling"].includes(leaderWeekMode)) {
+    throw new Error("Please choose a valid leader rotation mode.");
+  }
+  if (!Number.isInteger(holidaySplitThreshold) || holidaySplitThreshold < 1 || holidaySplitThreshold > 30) {
+    throw new Error("Holiday split threshold must be between 1 and 30 days.");
+  }
   const result = [...assignments];
   const warnings = [];
   const dates = enumerateDates(start, end);
+  const holidayLengths = new Map(holidays.map((period) => [
+    `${period.start}:${period.end}`,
+    enumerateDates(period.start, period.end).length,
+  ]));
+  const holidayForDate = (date) => holidays.find((period) => period.start <= date && date <= period.end);
+  const leaderPeriodForDate = (date) => {
+    const holiday = holidayForDate(date);
+    if (holiday) {
+      const length = holidayLengths.get(`${holiday.start}:${holiday.end}`);
+      if (length <= holidaySplitThreshold) return `holiday:${holiday.start}:${holiday.end}`;
+      const offset = daysBetween(date, holiday.start);
+      return `holiday:${holiday.start}:${holiday.end}:${Math.floor(offset / holidaySplitThreshold)}`;
+    }
+    if (leaderWeekMode === "rolling") {
+      const offset = daysBetween(date, leaderWeekAnchor);
+      return `rolling:${leaderWeekAnchor}:${Math.floor(offset / 7)}`;
+    }
+    const weekday = new Date(`${date}T12:00:00`).getDay();
+    const monday = new Date(`${date}T12:00:00`);
+    monday.setDate(monday.getDate() - ((weekday + 6) % 7));
+    return `natural:${dateKey(monday)}`;
+  };
+  const previousDate = (date) => {
+    const prior = new Date(`${date}T12:00:00`);
+    prior.setDate(prior.getDate() - 1);
+    return dateKey(prior);
+  };
 
   for (const date of dates) {
     const dayAssignments = result.filter((assignment) => assignment.date === date);
     const assignedIds = new Set(dayAssignments.map((assignment) => assignment.personId));
     const isSpecial = specialPeriods.some((period) => period.start <= date && date <= period.end);
+    const category = dateCategory(date, holidays);
+    const leaderCategory = category === "holiday" ? "holiday" : "workday";
+    const staffExcludedIds = new Set(assignedIds);
+    for (const assignment of result) {
+      if (assignment.date === previousDate(date)) staffExcludedIds.add(assignment.personId);
+    }
 
-    if (!dayAssignments.some((assignment) => assignment.role === ROLE_LEADER)) {
-      const leader = assignOne(date, ROLE_LEADER, people, result, assignedIds);
+    const leaderPeriodKey = leaderPeriodForDate(date);
+    const currentLeader = dayAssignments.find((assignment) => assignment.role === ROLE_LEADER);
+    const leaderForPeriod = currentLeader
+      || result.find((assignment) => assignment.role === ROLE_LEADER
+        && (assignment.leaderPeriodKey === leaderPeriodKey
+          || (!assignment.leaderPeriodKey
+            && leaderPeriodForDate(assignment.date) === leaderPeriodKey)));
+    if (!currentLeader) {
+      const periodPerson = leaderForPeriod
+        && people.find((person) => person.id === leaderForPeriod.personId);
+      const leader = leaderForPeriod
+        && periodPerson
+        && isEligible(periodPerson, ROLE_LEADER)
+        ? { ...makeAssignment(date, periodPerson, ROLE_LEADER),
+          leaderPeriodKey }
+        : assignOne(
+          date, ROLE_LEADER, people, result, assignedIds, leaderCategory, holidays, true,
+        );
       if (leader) {
+        leader.leaderPeriodKey = leaderPeriodKey;
         result.push(leader);
         assignedIds.add(leader.personId);
       } else {
@@ -150,7 +230,9 @@ export function generateSchedule({
         (assignment) => assignment.date === date && assignment.role === ROLE_STAFF,
       );
       if (currentStaff.length < 2) {
-        const additions = assignSpecialPair(date, people, result, currentStaff, assignedIds);
+        const additions = assignSpecialPair(
+          date, people, result, currentStaff, staffExcludedIds, category, holidays,
+        );
         if (additions.length === 2 - currentStaff.length) {
           result.push(...additions);
         } else {
@@ -158,7 +240,9 @@ export function generateSchedule({
         }
       }
     } else if (!dayAssignments.some((assignment) => assignment.role === ROLE_STAFF)) {
-      const staff = assignOne(date, ROLE_STAFF, people, result, assignedIds);
+      const staff = assignOne(
+        date, ROLE_STAFF, people, result, staffExcludedIds, category, holidays,
+      );
       if (staff) {
         result.push(staff);
       } else {
