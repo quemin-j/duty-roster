@@ -94,3 +94,134 @@ test("validates special-duty gender and employment pairing", () => {
     people: [...people, { ...people.find((person) => person.id === "r1"), id: "r3" }],
   }), /one regular employee and one specialist/);
 });
+
+test("keeps ordinary staff fairness independent for weekdays, weekends, and holidays", () => {
+  const history = [{
+    id: "history-weekday",
+    date: "2025-12-01",
+    personId: "r1",
+    role: "staff",
+    completed: true,
+  }];
+  const weekend = generateSchedule({
+    start: "2026-01-03",
+    end: "2026-01-03",
+    people,
+    assignments: history,
+  }).assignments.find((item) => item.date === "2026-01-03" && item.role === "staff");
+  assert.equal(weekend.personId, "r1");
+
+  const holiday = generateSchedule({
+    start: "2026-01-03",
+    end: "2026-01-03",
+    people,
+    assignments: history,
+    holidays: [{ start: "2026-01-03", end: "2026-01-03" }],
+  }).assignments.find((item) => item.date === "2026-01-03" && item.role === "staff");
+  assert.equal(holiday.personId, "r1");
+});
+
+test("rotates leaders once per natural week and splits long holidays into weekly turns", () => {
+  const normal = generateSchedule({
+    start: "2026-01-05",
+    end: "2026-01-12",
+    people,
+    assignments: [],
+  }).assignments.filter((item) => item.role === "leader");
+  assert.equal(new Set(normal.filter((item) => item.date <= "2026-01-11").map((item) => item.personId)).size, 1);
+  assert.notEqual(
+    normal.find((item) => item.date === "2026-01-05").personId,
+    normal.find((item) => item.date === "2026-01-12").personId,
+  );
+
+  const holiday = generateSchedule({
+    start: "2026-01-01",
+    end: "2026-01-09",
+    people,
+    assignments: [],
+    holidays: [{ start: "2026-01-01", end: "2026-01-09" }],
+    holidaySplitThreshold: 5,
+  }).assignments.filter((item) => item.role === "leader");
+  assert.equal(new Set(holiday.filter((item) => item.date <= "2026-01-05").map((item) => item.personId)).size, 1);
+  assert.notEqual(
+    holiday.find((item) => item.date === "2026-01-01").personId,
+    holiday.find((item) => item.date === "2026-01-06").personId,
+  );
+
+  const thresholdHoliday = generateSchedule({
+    start: "2026-01-01",
+    end: "2026-01-03",
+    people,
+    assignments: [],
+    holidays: [{ start: "2026-01-01", end: "2026-01-03" }],
+    holidaySplitThreshold: 3,
+  }).assignments.filter((item) => item.role === "leader");
+  assert.equal(
+    thresholdHoliday.find((item) => item.date === "2026-01-01").personId,
+    thresholdHoliday.find((item) => item.date === "2026-01-03").personId,
+  );
+});
+
+test("does not schedule the same person on consecutive staff duty days", () => {
+  const { assignments } = generateSchedule({
+    start: "2026-01-01",
+    end: "2026-01-02",
+    people,
+    assignments: [],
+  });
+  const staffByDate = assignments.filter((item) => item.role === "staff");
+  assert.notEqual(staffByDate[0].personId, staffByDate[1].personId);
+});
+
+test("keeps a completed prior-day staff member out of the next day's candidate pool", () => {
+  const onlyStaff = people.filter((person) => person.id === "l1" || person.id === "r1");
+  const { assignments, warnings } = generateSchedule({
+    start: "2026-01-02",
+    end: "2026-01-02",
+    people: onlyStaff,
+    assignments: [{
+      id: "completed-yesterday",
+      date: "2026-01-01",
+      personId: "r1",
+      role: "staff",
+      completed: true,
+    }],
+  });
+  assert.equal(assignments.some((item) => item.date === "2026-01-02" && item.role === "staff"), false);
+  assert.ok(warnings.some((warning) => warning.includes("no eligible staff")));
+});
+
+test("reuses a persisted rolling-seven-day leader period across generation calls", () => {
+  const firstRange = generateSchedule({
+    start: "2026-01-05",
+    end: "2026-01-07",
+    leaderWeekMode: "rolling",
+    leaderWeekAnchor: "2026-01-05",
+    people,
+    assignments: [],
+  });
+  const firstLeader = firstRange.assignments.find((item) => item.role === "leader").personId;
+  const secondRange = generateSchedule({
+    start: "2026-01-08",
+    end: "2026-01-10",
+    leaderWeekMode: "rolling",
+    leaderWeekAnchor: "2026-01-05",
+    people,
+    assignments: firstRange.assignments,
+  });
+  assert.ok(secondRange.assignments.filter((item) => item.date >= "2026-01-08" && item.role === "leader")
+    .every((item) => item.personId === firstLeader));
+});
+
+test("uses prior leader history rather than future assignments to determine rotation order", () => {
+  const { assignments } = generateSchedule({
+    start: "2026-01-05",
+    end: "2026-01-05",
+    people,
+    assignments: [
+      { id: "past", date: "2026-01-01", personId: "l2", role: "leader" },
+      { id: "future", date: "2026-01-12", personId: "l1", role: "leader" },
+    ],
+  });
+  assert.equal(assignments.find((item) => item.date === "2026-01-05" && item.role === "leader").personId, "l1");
+});

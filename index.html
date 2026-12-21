@@ -67,7 +67,7 @@
         </section>
 
         <section class="page" id="page-schedule">
-          <div class="page-intro"><div><h2>值班排期</h2><p>自动补齐空岗，已有安排会保留；人员选择优先照顾累计班次较少的成员。</p></div><button class="button button-secondary" id="export-schedule">⇩ 导出 Excel</button></div>
+          <div class="page-intro"><div><h2>值班排期</h2><p>普通值班按整日安排，并将工作日、周末、节假日分池轮换。</p></div><button class="button button-secondary" id="export-schedule">⇩ 导出 Excel</button></div>
           <section class="panel generator-panel">
             <div class="panel-heading"><div><h3>自动排班</h3><p>选择日期范围，系统将按岗位限制补齐缺失安排</p></div><span class="rule-chip">公平轮换 · 不重复占岗</span></div>
             <form id="generate-form" class="generator-form">
@@ -75,11 +75,17 @@
               <label>结束日期<input type="date" id="schedule-end" required></label>
               <button class="button button-primary" type="submit">✦ 自动补排</button>
             </form>
+            <div class="schedule-settings">
+              <label>领导工作周期<select id="leader-week-mode"><option value="natural">自然周（周一至周日）</option><option value="rolling">从排班起始日滚动 7 天</option></select></label>
+              <label>长假拆分阈值<input id="holiday-split-threshold" type="number" min="1" max="30" value="7">超过此天数后拆分，每段最多此天数</label>
+              <label class="file-button button button-secondary history-import">导入历史记录<input type="file" id="import-history" accept=".json,.csv,application/json,text/csv"></label>
+              <span class="settings-help">支持 JSON / CSV；已导入记录将计入历史公平性。</span>
+            </div>
             <div id="schedule-warnings" class="warning-list" hidden></div>
           </section>
           <div class="schedule-tools">
             <div><h3>排班明细</h3><p id="schedule-count">按日期查看已安排岗位</p></div>
-            <div class="tool-actions"><button class="button button-secondary button-small" id="open-special">＋ 设置二级戒备</button><button class="button button-secondary button-small" id="open-manual">＋ 手动安排</button></div>
+            <div class="tool-actions"><button class="button button-secondary button-small" id="open-holidays">＋ 设置节假日</button><button class="button button-secondary button-small" id="open-special">＋ 设置二级戒备</button><button class="button button-secondary button-small" id="open-manual">＋ 手动安排</button></div>
           </div>
           <div class="schedule-list" id="schedule-list"></div>
         </section>
@@ -107,6 +113,8 @@
     <dialog id="member-dialog" class="app-dialog"><form id="member-form" method="dialog"><div class="dialog-heading"><div><span class="dialog-kicker">成员资料</span><h2 id="member-dialog-title">添加成员</h2></div><button class="dialog-close" type="button" data-close>×</button></div><input type="hidden" id="member-id"><div class="form-grid"><label>姓名<input id="member-name" required maxlength="60" placeholder="输入成员姓名"></label><label>部门<input id="member-department" maxlength="80" placeholder="例如：综合办公室"></label><label>职务 / 岗位<select id="member-role"><option value="leader">中高层职务 · 带班领导</option><option value="staff">一般职务 · 普通值班</option></select></label><label>编制类型<select id="member-employment"><option value="regular">在编工作人员</option><option value="specialist">专干</option></select></label><label>性别<select id="member-gender" required><option value="">请选择</option><option value="female">女</option><option value="male">男</option></select></label><label>状态<select id="member-active"><option value="true">启用</option><option value="false">停用</option></select></label></div><div class="dialog-actions"><button class="button button-secondary" type="button" data-close>取消</button><button class="button button-primary" type="submit">保存成员</button></div></form></dialog>
 
     <dialog id="special-dialog" class="app-dialog"><form id="special-form" method="dialog"><div class="dialog-heading"><div><span class="dialog-kicker">特殊排班规则</span><h2>设置二级戒备</h2></div><button class="dialog-close" type="button" data-close>×</button></div><p class="dialog-description">该日期范围每天安排 1 名带班领导，并安排 2 名同性值班人员，其中 1 名在编、1 名专干。</p><div class="form-grid"><label>开始日期<input type="date" id="special-start" required></label><label>结束日期<input type="date" id="special-end" required></label><label class="full-span">时期说明<input id="special-label" maxlength="80" placeholder="例如：节假日二级戒备"></label></div><div id="special-periods" class="period-list"></div><div class="dialog-actions"><button class="button button-secondary" type="button" data-close>关闭</button><button class="button button-primary" type="submit">保存戒备时期</button></div></form></dialog>
+
+    <dialog id="holiday-dialog" class="app-dialog"><form id="holiday-form" method="dialog"><div class="dialog-heading"><div><span class="dialog-kicker">节假日轮班规则</span><h2>设置节假日</h2></div><button class="dialog-close" type="button" data-close>×</button></div><p class="dialog-description">节假日和值班工作日、周末独立轮换。时长不超过拆分阈值时由一位领导负责；超过阈值后按每段不超过阈值天数轮换。</p><div class="form-grid"><label>开始日期<input type="date" id="holiday-start" required></label><label>结束日期<input type="date" id="holiday-end" required></label><label class="full-span">节假日名称<input id="holiday-label" maxlength="80" placeholder="例如：春节"></label></div><div id="holiday-periods" class="period-list"></div><div class="dialog-actions"><button class="button button-secondary" type="button" data-close>关闭</button><button class="button button-primary" type="submit">保存节假日</button></div></form></dialog>
 
     <dialog id="manual-dialog" class="app-dialog"><form id="manual-form" method="dialog"><div class="dialog-heading"><div><span class="dialog-kicker">人工调整</span><h2>手动安排值班</h2></div><button class="dialog-close" type="button" data-close>×</button></div><div class="form-grid"><label>值班日期<input type="date" id="manual-date" required></label><label>岗位<select id="manual-role"><option value="leader">带班领导</option><option value="staff">普通值班人员</option></select></label><label class="full-span">值班成员<select id="manual-person" required></select></label><label class="checkbox-label"><input type="checkbox" id="manual-night" checked> 计入夜班统计</label></div><div class="dialog-actions"><button class="button button-secondary" type="button" data-close>取消</button><button class="button button-primary" type="submit">保存安排</button></div></form></dialog>
 
